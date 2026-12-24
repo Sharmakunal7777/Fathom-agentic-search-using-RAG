@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fathom · Research notebook</title><link rel="stylesheet" href="style.css"><script defer src="retrieval.js"></script><script defer src="agent.js"></script><script defer src="app.js"></script></head>
+<body><header><div class="wrap"><a class="brand" href="./index.html">≈ fathom</a><span>Research notebook</span></div></header>
+<main class="wrap"><section class="desk"><nav aria-label="Search source"><button id="local" aria-pressed="true">Notebook</button><button id="web" aria-pressed="false">Live web</button><button id="auto" aria-pressed="false">Auto</button></nav>
+<h1 id="heading">Search your notes.</h1><p id="hint">Find the passages behind an answer, right on this device.</p>
+<form id="search"><label for="question">Research question</label><div class="query"><textarea id="question" rows="2" maxlength="1500" required placeholder="How does retrieval work?"></textarea><button class="primary">Search →</button></div></form>
+<div id="suggestions"></div><p id="status" role="status"></p><details id="audit" hidden><summary>Search trace</summary><pre id="trace"></pre></details><section id="results" aria-label="Search results"></section></section>
+<aside><h2>Source library</h2><p>Sample reading notes and your own material.</p><ul id="library"></ul>
+<details><summary>Add a source</summary><form id="add"><label for="title">Source title</label><input id="title" required maxlength="100"><label for="body">Passages</label><textarea id="body" required rows="5" maxlength="80000" placeholder="Paste notes. Separate paragraphs with a blank line."></textarea><button class="primary">Save source</button></form></details>
+<h2 class="recent">Recent questions</h2><div id="history"></div></aside></main></body></html>

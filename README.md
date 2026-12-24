@@ -1,163 +1,26 @@
-# Fathom — an Agentic RAG Search Engine
+# Fathom Research
 
-A working Perplexity-style search assistant: your question gets **planned into sub-queries,
-searched across the live web, and synthesized into a cited answer** — streamed to the browser
-step by step so you can see the agent working, not just a spinner.
+A local research notebook with optional web retrieval and cited answer generation. Built from scratch with browser JavaScript, CSS and Node's standard library.
 
-Built for a final-year major project. Next.js 16 (App Router) + TypeScript + Tailwind CSS v4 +
-the Vercel AI SDK, with a hand-rolled streaming protocol so it has zero dependency on any single
-LLM provider.
+## Run
+Open **public/index.html** in a browser for offline notebook search. On Windows, double-click **Start Fathom.cmd** to launch the server and browser together with Node.js 22.9 or later installed. From a terminal run `npm start` in this directory and visit http://127.0.0.1:4173. No dependency installation is needed.
 
----
+## Try the notebook
+Search “What is BM25?” to retrieve passages from the four bundled study notes. Open **Add a source**, paste your own text and search for a distinctive term. Results quote the original passage and identify its source. Export research notes as Markdown. Your notes and recent questions use browser storage, scoped to the browser and address you opened. File mode and server mode can have separate libraries. Clearing browser data erases saved notes.
 
-## 1. What's actually implemented
+## Enable live web search
+Copy `.env.example` to `.env` beside server.mjs. Put your Tavily key in TAVILY_API_KEY and restart the server. Select **Live web** to send the question to Tavily and retrieve up to five source excerpts. For a synthesized answer, also supply OPENAI_API_KEY and a chat-completions model available to your account in OPENAI_MODEL. This sends the question and retrieved web excerpts to OpenAI. Notebook text stays in the browser. Provider charges and quotas apply. Check generated claims against the numbered evidence.
 
-This intentionally does **not** try to build every feature in a typical "Agentic RAG SaaS"
-architecture doc in one project — that combines what would realistically be 4–5 separate
-capstones (auth, a live graph-orchestration visualizer, a Postgres-backed analytics dashboard,
-hybrid vector+web RAG...). What's here is a complete, working core:
+## Agentic research
 
-| Feature | Where |
-|---|---|
-| Query decomposition (1 question → 1-4 search queries) | `lib/ai/agent.ts` → `decomposeQuery` |
-| Concurrent web search, dedupe, ranking | `lib/search/index.ts` → `searchAll` |
-| Streamed, cited synthesis (`[1]`, `[2]`…) | `lib/ai/agent.ts` → `synthesizeWithFallback` |
-| Multi-provider LLM (OpenAI / Anthropic / Google), auto-detect + fallback | `lib/ai/provider.ts` |
-| Multi-key search with automatic failover | `lib/search/tavily.ts` |
-| Custom NDJSON streaming protocol (status, sources, answer tokens) | `app/api/search/route.ts` + `hooks/use-agent-search.ts` |
-| Agent progress stepper (Plan → Search → Read → Write) | `components/search/agent-stepper.tsx` |
-| Source cards with favicons + inline citation badges w/ hover preview | `components/search/source-*.tsx`, `citation-badge.tsx` |
-| Follow-up questions (multi-turn, context-aware) | `hooks/use-agent-search.ts` |
-| Local thread history (persists across reloads) | `hooks/use-agent-search.ts` (localStorage) |
-| Dark / light theme (system-aware + manual toggle) | `components/theme-*.tsx` |
-| Glassmorphism + OKLCH design system | `app/globals.css` |
+Choose **Notebook** for private BM25 retrieval, **Live web** for Tavily, or **Auto** to check local evidence first and send only unanswered subquestions to web search when available. The launcher reads the ignored .env.local and .env files. A configured OpenAI key enables optional synthesis over web results only. Without that key answers are cited extracts. Never put private information in questions sent to a web provider.
 
-### Deliberately out of scope (see §5 — good "Future Scope" material for your report)
+Try “What is BM25 and how do database indexes work?” Expand **Search trace** to inspect the plan, tool calls, rewritten queries, title scores, evidence gaps and validation. Click an inline number to jump to its evidence card. Use the source link to check the original. Search state is per request. Added notes, previous queries and mode preferences use browser storage. Auto requires explicit selection each session.
 
-Auth/OAuth, server-side history (Postgres/Drizzle), a live LangGraph + React Flow graph
-visualizer, an analytics/telemetry dashboard, and a self-hosted SearXNG fallback. All are
-reasonable next steps and are discussed in §5 with where to hook them in.
+The shared public/agent.js module plans up to four clauses and selects no retrieval for greetings. It scores term coverage against the original question, rejects scores under 50%, checks dates for recent queries, and retries weak results with alternate terms. Each retrieval tier allows up to eight calls and three rounds per part. Set MAX_ROUNDS=2 to reduce this or ALLOWED_DOMAINS=example.org,example.edu to restrict web results. Subdomains are included. The server limits question length, provider timeouts, context passages and model output (600 completion tokens). The validator checks citation ranges and lexical support per claim. This cannot prove entailment or source truth. The notebook uses lexical search, not embeddings. No SQL or arbitrary URL execution is exposed.
 
----
+## Original notebook retrieval
+Local search splits notes at paragraph boundaries and caps passages at 100 words. BM25 ranks title and passage terms using document frequency and passage length. The top four matches are candidates for grading. Notebook mode performs lexical retrieval and quotes excerpts. The agent selects up to two passages per subquestion.
 
-## 2. Architecture in one page
-
-```
- you type a question
-        │
-        ▼
- POST /api/search  (app/api/search/route.ts)
-        │
-        ├─ 1. PLAN     decomposeQuery()      → LLM turns your question into 1-4 search queries
-        ├─ 2. SEARCH   searchAll()           → runs them concurrently against Tavily, dedupes, ranks
-        ├─ 3. READ     (status event only — sources are already in hand)
-        └─ 4. WRITE    synthesizeWithFallback() → LLM streams an answer, citing sources as [1] [2]
-        │
-        ▼
- NDJSON stream, one JSON event per line:
- {"type":"status", ...} → {"type":"sources", ...} → {"type":"answer-delta", ...}* → {"type":"done"}
-        │
-        ▼
- useAgentSearch() hook (hooks/use-agent-search.ts) reads the stream and updates React state
-        │
-        ▼
- UI renders live: AgentStepper, SourceRow, AnswerStream (citation badges)
-```
-
-**Why a hand-rolled NDJSON stream instead of the AI SDK's built-in data-stream protocol?**
-Vercel AI SDK's streaming wire format has changed shape across major versions. A plain
-`ReadableStream` of `{type, ...}` JSON lines has zero version risk, is trivial to debug
-(`curl` it and read the output), and gives full control over interleaving custom events
-(status/sources) with token deltas. `streamText()` from the AI SDK is still doing the actual
-LLM call — this only replaces how the *result* reaches the browser.
-
----
-
-## 3. Setup
-
-```bash
-npm install
-cp .env.example .env.local
-```
-
-Open `.env.local` and fill in:
-
-1. **At least one LLM key** — `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `GOOGLE_GENERATIVE_AI_API_KEY`.
-2. **A Tavily key** — `TAVILY_API_KEY`, free at [app.tavily.com](https://app.tavily.com).
-
-Then:
-
-```bash
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000).
-
-> Model IDs move fast. If a request fails with a "model not found"-type error, check the
-> provider's current model list (linked in `.env.example`) and set the matching `*_MODEL`
-> variable — no code changes needed.
-
----
-
-## 4. Using more than one API key
-
-Yes — this is built in two independent ways:
-
-**LLM provider fallback.** Set two or three of `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` /
-`GOOGLE_GENERATIVE_AI_API_KEY` at once. `lib/ai/provider.ts` auto-detects which are present
-(priority: Anthropic → OpenAI → Google, or force one with `LLM_PROVIDER=openai`, etc.). If the
-primary provider errors out *before* it has streamed any text — an expired key, a rate limit, a
-regional outage — `synthesizeWithFallback()` in `lib/ai/agent.ts` transparently retries with the
-next configured provider. (Once tokens have started reaching the browser it can't cleanly swap
-mid-sentence, so it only retries pre-stream failures — that's a deliberate, documented
-trade-off, not an oversight.)
-
-**Search key rotation.** Set `TAVILY_API_KEY` and `TAVILY_API_KEY_2`. `lib/search/tavily.ts`
-round-robins between them and automatically retries the other key if one is rejected or
-rate-limited — useful since Tavily's free tier caps monthly credits, so two keys roughly doubles
-your usable quota during a semester-long project without touching the code.
-
-To add a third search provider (e.g. Brave), implement the same `(query) => RawSearchHit[]`
-shape as `tavilySearch` in a new file under `lib/search/`, and extend `searchAll()` to call it
-too.
-
----
-
-## 5. Extending it (future scope)
-
-- **Auth** — wrap `app/page.tsx` with NextAuth/Auth.js; gate `/api/search` behind a session check.
-- **Server-side history** — swap the `localStorage` calls in `hooks/use-agent-search.ts` for API
-  calls to a `threads` table (Drizzle + Postgres works well here); the `Thread`/`ChatMessage`
-  types in `types/index.ts` are already shaped for this.
-- **Live agent graph (React Flow)** — the NDJSON `status` events already carry the exact node the
-  agent is on (`decompose` / `search` / `read` / `synthesize`); feed the same events into a React
-  Flow graph instead of (or alongside) `AgentStepper` to get the LangGraph-Studio-style visual.
-- **Hybrid RAG** — add a vector store lookup (Qdrant/pgvector) alongside `searchAll()` and merge
-  results before ranking, for grounding against your own documents as well as the live web.
-- **SearXNG fallback** — implement it as another `lib/search/` adapter, same pattern as Tavily.
-
----
-
-## 6. Deploying
-
-See the deployment steps provided alongside this project. Short version: push to GitHub, import
-into Vercel, add the same `.env.local` variables in the Vercel dashboard, deploy.
-
----
-
-## 7. Project structure
-
-```
-app/
-  page.tsx              main view (hero + results)
-  layout.tsx             fonts, theme + tooltip providers
-  globals.css             design tokens, glassmorphism utilities
-  api/search/route.ts     the agent: plan → search → read → write, streamed
-components/
-  ui/                    hand-built shadcn-style primitives (Button, Card, Tooltip, ...)
-  search/                search-specific UI (stepper, source cards, citations, hero, sidebar)
-hooks/use-agent-search.ts client-side streaming + local thread history
-lib/ai/                  provider selection, prompts, decompose/synthesize logic
-lib/search/              Tavily client + fan-out/ranking
-types/index.ts            shared types + the NDJSON event protocol
-```
+## Verify
+Run `npm test` with Node 22.9+. The tests cover local ranking, server configuration, validation and the web pipeline with simulated provider responses.
